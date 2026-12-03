@@ -83,7 +83,7 @@ fish では Nix のものが先に使われる。
 - 全マシン共通(`modules/common.nix`)
     - CLI ツール：eza、bat、tree、wget、ripgrep、fzf、jq、direnv、git、gh、lazygit、neovim、tmux、fish、luarocks、lua-language-server、shfmt、tree-sitter
     - 設定：fish(配色を含む)、nvim、tmux、git、ghostty、Cursor、herdr
-    - Claude Code：グローバルの `CLAUDE.md` と、自作の skill(nvim-key、catch-up、dotfiles)
+    - Claude Code：グローバルの `CLAUDE.md` と、自作の skill(nvim-key、catch-up、dotfiles、exp)
     - 公式のインストーラで入れるツール：Claude Code、opencode(Omarchy を除く)
 - macOS だけ(`modules/darwin.nix`)
     - CLI ツール：herdr の本体

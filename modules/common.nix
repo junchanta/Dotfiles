@@ -106,6 +106,7 @@ in
   home.file.".claude/skills/nvim-key".source = config.lib.dotfiles.link "claude/skills/nvim-key";
   home.file.".claude/skills/catch-up".source = config.lib.dotfiles.link "claude/skills/catch-up";
   home.file.".claude/skills/dotfiles".source = config.lib.dotfiles.link "claude/skills/dotfiles";
+  home.file.".claude/skills/exp".source = config.lib.dotfiles.link "claude/skills/exp";
 
   # home-manager コマンド自体も home-manager で入れる
   programs.home-manager.enable = true;
