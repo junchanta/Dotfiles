@@ -2,8 +2,13 @@
 """日本語の説明文を点検し、読みづらくなる書き方を行番号つきで挙げる。
 
 使い方:
-    python3 lint.py <ファイル>      # ファイルを点検する
-    python3 lint.py -               # 標準入力を点検する
+    python3 lint.py <ファイル>           # ファイルを点検する
+    python3 lint.py -                    # 標準入力を点検する
+    python3 lint.py --chat <ファイル>    # チャットの返答の下書きを点検する。節の区切りも見る
+
+--chat を付けると、見出しの前の区切り線、見出しの番号、1 つの節の長さも点検する。
+チャットの画面は、見出しを本文と同じ書体で表示することがある。区切り線と番号がないと、
+読む人は節の切れ目を見つけられない。
 
 点検するのは、読点の位置、切り離した短い文、指示語、「〜のは…である」の文、
 見出し、表のセルである。形態素解析は使わず、文字の並びで判定する。
@@ -132,7 +137,60 @@ def comma_findings(sentence: str, line: int) -> tuple[list[Finding], int, int]:
     return findings, commas, after_particle
 
 
-def lint(text: str) -> tuple[list[Finding], dict[str, float]]:
+DIVIDER = re.compile(r"^(-{3,}|\*{3,}|_{3,})$")
+
+
+def layout_findings(lines: list[str]) -> list[Finding]:
+    """チャットの返答の、節の区切りを調べる。見出しは「## 」で始まる行だけを数える"""
+    findings: list[Finding] = []
+    in_code = False
+    headings: list[tuple[int, str]] = []
+    previous_content = ""  # 直前の、空でない行
+    section_start = 0
+    section_lines = 0
+
+    def close_section(end_line: int) -> None:
+        if section_lines > 12:
+            findings.append(
+                Finding(section_start or 1, "節の長さ", f"節が {section_lines} 行ある。12 行を超えたら、節を分けるか文を削る", f"{section_start} 行目から {end_line} 行目")
+            )
+
+    for number, raw in enumerate(lines, start=1):
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            in_code = not in_code
+            section_lines += 1
+            previous_content = stripped
+            continue
+        if in_code or not stripped:
+            continue
+        if stripped.startswith("## "):
+            close_section(number - 1)
+            title = stripped[3:].strip()
+            headings.append((number, title))
+            if previous_content and not DIVIDER.match(previous_content):
+                findings.append(
+                    Finding(number, "区切り", "見出しの前に区切り線（---）がない。区切り線を 1 行足す", title)
+                )
+            section_start = number
+            section_lines = 0
+        elif not DIVIDER.match(stripped):
+            section_lines += 1
+        previous_content = stripped
+    close_section(len(lines))
+
+    if len(headings) >= 2:
+        for number, title in headings:
+            if not re.match(r"^\d+[.．]\s", title):
+                findings.append(Finding(number, "見出し", "見出しに番号がない。「## 1. 〜」の形にする", title))
+    if len(headings) > 6:
+        findings.append(
+            Finding(headings[6][0], "全体の長さ", f"節が {len(headings)} 個ある。6 個を超えたら、聞かれていない節を削るか、返答を分ける", headings[6][1])
+        )
+    return findings
+
+
+def lint(text: str, chat: bool = False) -> tuple[list[Finding], dict[str, float]]:
     findings: list[Finding] = []
     sentences = 0
     commas = 0
@@ -242,6 +300,10 @@ def lint(text: str) -> tuple[list[Finding], dict[str, float]]:
                     Finding(number, "文の形", "起きないことだけを述べている。代わりに何が起きるかを書く", sentence)
                 )
 
+    if chat:
+        findings.extend(layout_findings(lines))
+        findings.sort(key=lambda finding: finding.line)
+
     stats = {
         "文の数": sentences,
         "読点の数": commas,
@@ -253,12 +315,15 @@ def lint(text: str) -> tuple[list[Finding], dict[str, float]]:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    chat = "--chat" in args
+    args = [arg for arg in args if arg != "--chat"]
+    if len(args) != 1:
         print(__doc__)
         return 1
-    source = sys.argv[1]
+    source = args[0]
     text = sys.stdin.read() if source == "-" else open(source, encoding="utf-8").read()
-    findings, stats = lint(text)
+    findings, stats = lint(text, chat)
 
     for finding in findings:
         print(f"{finding.line}: [{finding.rule}] {finding.message}")
