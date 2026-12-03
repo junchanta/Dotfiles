@@ -6,9 +6,8 @@
     python3 lint.py -                    # 標準入力を点検する
     python3 lint.py --chat <ファイル>    # チャットの返答の下書きを点検する。節の区切りも見る
 
---chat を付けると、見出しの前の区切り線、見出しの番号、1 つの節の長さも点検する。
-チャットの画面は、見出しを本文と同じ書体で表示することがある。区切り線と番号がないと、
-読む人は節の切れ目を見つけられない。
+--chat を付けると、節の見出しが # で書かれているか、見出しに番号があるか、
+1 つの節が長すぎないかも点検する。## より下の見出しは、チャットの画面で本文と見分けにくい。
 
 点検するのは、読点の位置、切り離した短い文、指示語、「〜のは…である」の文、
 見出し、表のセルである。形態素解析は使わず、文字の並びで判定する。
@@ -142,18 +141,22 @@ DIVIDER = re.compile(r"^(-{3,}|\*{3,}|_{3,})$")
 
 
 def layout_findings(lines: list[str]) -> list[Finding]:
-    """チャットの返答の、節の区切りを調べる。見出しは「## 」で始まる行だけを数える"""
+    """チャットの返答の、節の区切りを調べる。節の見出しは「# 」で始まる行である"""
     findings: list[Finding] = []
     in_code = False
     headings: list[tuple[int, str]] = []
-    previous_content = ""  # 直前の、空でない行
     section_start = 0
     section_lines = 0
 
     def close_section(end_line: int) -> None:
         if section_lines > 12:
             findings.append(
-                Finding(section_start or 1, "節の長さ", f"節が {section_lines} 行ある。12 行を超えたら、節を分けるか文を削る", f"{section_start} 行目から {end_line} 行目")
+                Finding(
+                    section_start or 1,
+                    "節の長さ",
+                    f"節が {section_lines} 行ある。12 行を超えたら、節を分けるか文を削る",
+                    f"{section_start or 1} 行目から {end_line} 行目",
+                )
             )
 
     for number, raw in enumerate(lines, start=1):
@@ -161,32 +164,36 @@ def layout_findings(lines: list[str]) -> list[Finding]:
         if stripped.startswith(("```", "~~~")):
             in_code = not in_code
             section_lines += 1
-            previous_content = stripped
             continue
         if in_code or not stripped:
             continue
-        if stripped.startswith("## "):
+        if stripped.startswith("# "):
             close_section(number - 1)
-            title = stripped[3:].strip()
-            headings.append((number, title))
-            if previous_content and not DIVIDER.match(previous_content):
-                findings.append(
-                    Finding(number, "区切り", "見出しの前に区切り線（---）がない。区切り線を 1 行足す", title)
-                )
+            headings.append((number, stripped[2:].strip()))
             section_start = number
             section_lines = 0
-        elif not DIVIDER.match(stripped):
+        elif re.match(r"^#{2,6}\s", stripped):
+            findings.append(
+                Finding(number, "見出し", "節の見出しは # で書く。## より下の見出しは、チャットの画面で本文と見分けにくい", stripped)
+            )
+        elif DIVIDER.match(stripped):
+            findings.append(Finding(number, "区切り", "区切り線は見づらいので使わない。節は # の見出しで分ける", stripped))
+        else:
             section_lines += 1
-        previous_content = stripped
     close_section(len(lines))
 
     if len(headings) >= 2:
         for number, title in headings:
             if not re.match(r"^\d+[.．]\s", title):
-                findings.append(Finding(number, "見出し", "見出しに番号がない。「## 1. 〜」の形にする", title))
+                findings.append(Finding(number, "見出し", "見出しに番号がない。「# 1. 〜」の形にする", title))
     if len(headings) > 6:
         findings.append(
-            Finding(headings[6][0], "全体の長さ", f"節が {len(headings)} 個ある。6 個を超えたら、聞かれていない節を削るか、返答を分ける", headings[6][1])
+            Finding(
+                headings[6][0],
+                "全体の長さ",
+                f"節が {len(headings)} 個ある。6 個を超えたら、聞かれていない節を削るか、返答を分ける",
+                headings[6][1],
+            )
         )
     return findings
 
