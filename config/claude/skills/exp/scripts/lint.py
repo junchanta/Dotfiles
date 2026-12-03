@@ -12,11 +12,12 @@
 
 点検するのは、読点の位置、切り離した短い文、指示語、「〜のは…である」の文、
 見出し、表のセルである。形態素解析は使わず、文字の並びで判定する。
-そのため、挙げた箇所がすべて誤りとは限らない。挙げた箇所を読み直し、
-SKILL.md の規則に当てはまるものを直す。
+そのため、挙げるのは確かめる候補である。誤って挙げる箇所も、挙げ損なう箇所もある。
+たとえば「（口頭）が、」の逆接の「が」を挙げ、「ねこが、」のようにひらがなの名詞に付く助詞は挙げない。
+挙げた箇所を読み直し、SKILL.md の規則に当てはまるものだけを直す。
 
-コードブロックの中、YAML の front matter、「…」で引用した語句、
-「悪い例」「直す前」を含む行は点検しない。
+コードブロック（``` と ~~~）の中、YAML の front matter、1 行の中の「…」で引用した語句、
+「悪い例」「直す前」を含む行は点検しない。見出しは # から ###### の行、表は | で始まる行を見る。
 """
 
 from __future__ import annotations
@@ -99,11 +100,11 @@ def comma_findings(sentence: str, line: int) -> tuple[list[Finding], int, int]:
                 continue
             topic_is_short = len(head) <= 21
             # すぐ後ろに別の主語をもつ節が続くなら、読点を打ってよい
-            another_subject_follows = "が" in rest.split("、")[0]
+            another_subject_follows = bool(re.search(r"(?<![たな])が", rest.split("、")[0]))
             if topic_is_short and not another_subject_follows:
                 after_particle += 1
                 findings.append(
-                    Finding(line, "読点", "短い主題の直後の読点。読点を消す", sentence[: pos + 12])
+                    Finding(line, "読点", "短い主題の直後の読点。後ろに別の主語をもつ節がなければ、読点を消す", sentence[: pos + 12])
                 )
         elif particle == "が" and noun_before:
             after_particle += 1
@@ -111,7 +112,7 @@ def comma_findings(sentence: str, line: int) -> tuple[list[Finding], int, int]:
                 Finding(
                     line,
                     "読点",
-                    "主語の「が」の直後の読点。読点を消すか、長い語句を先に置いて「〜が」を動詞の近くに置く",
+                    "「が」の直後の読点。主語を示す「が」なら、読点を消すか語順を入れ替える。逆接の「が」なら、そのままでよい",
                     sentence[max(0, pos - 14) : pos + 12],
                 )
             )
@@ -121,7 +122,7 @@ def comma_findings(sentence: str, line: int) -> tuple[list[Finding], int, int]:
                 Finding(
                     line,
                     "読点",
-                    f"「{particle}」の直後の読点。読点を消すか、語順を入れ替える",
+                    f"「{particle}」の直後の読点。名詞に付く「{particle}」なら、読点を消すか語順を入れ替える",
                     sentence[max(0, pos - 14) : pos + 12],
                 )
             )
@@ -157,7 +158,7 @@ def layout_findings(lines: list[str]) -> list[Finding]:
 
     for number, raw in enumerate(lines, start=1):
         stripped = raw.strip()
-        if stripped.startswith("```"):
+        if stripped.startswith(("```", "~~~")):
             in_code = not in_code
             section_lines += 1
             previous_content = stripped
@@ -198,7 +199,10 @@ def lint(text: str, chat: bool = False) -> tuple[list[Finding], dict[str, float]
     connective_starts = 0
     in_code = False
     lines = text.splitlines()
-    in_front_matter = bool(lines) and lines[0].strip() == "---"
+    in_front_matter = False
+    if lines and lines[0].strip() == "---":
+        closing = next((i for i, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
+        in_front_matter = closing is not None and any(re.match(r"^[A-Za-z_][\w-]*:", line) for line in lines[1:closing])
 
     for number, raw in enumerate(lines, start=1):
         stripped = raw.strip()
@@ -206,7 +210,7 @@ def lint(text: str, chat: bool = False) -> tuple[list[Finding], dict[str, float]
             if number > 1 and stripped == "---":
                 in_front_matter = False
             continue
-        if stripped.startswith("```"):
+        if stripped.startswith(("```", "~~~")):
             in_code = not in_code
             continue
         if in_code or not stripped:
@@ -221,8 +225,10 @@ def lint(text: str, chat: bool = False) -> tuple[list[Finding], dict[str, float]
             title = strip_markup(heading.group(1))
             if "、" in title:
                 findings.append(Finding(number, "見出し", "見出しに読点がある。1 つの名詞句か問いにする", title))
-            if title.endswith("。"):
-                findings.append(Finding(number, "見出し", "見出しが文になっている。名詞句か問いにする", title))
+            if title.endswith("。") or re.search(r"(する|返す|れる|ある|いる|ない|ます|です|だ|た)$", title):
+                findings.append(
+                    Finding(number, "見出し", "見出しが文になっている。名詞句か問いにできるかを確かめる", title)
+                )
             for word in VAGUE_HEADING_WORDS:
                 if word in title:
                     findings.append(
@@ -242,7 +248,7 @@ def lint(text: str, chat: bool = False) -> tuple[list[Finding], dict[str, float]
                     findings.append(Finding(number, "表", "セルに指示語がある。指す名詞を書く", cell))
                 is_sentence = (
                     "。" in cell
-                    or (len(cell) >= 10 and re.search(r"[はがを]", cell) and re.search(r"(る|た|だ|ない|い|す|ぶ|む|う)$", cell))
+                    or (len(cell) >= 10 and re.search(r"[はがを]", cell) and re.search(r"(る|た|だ|ない|ます|です)$", cell))
                 )
                 if is_sentence:
                     findings.append(
@@ -322,7 +328,11 @@ def main() -> int:
         print(__doc__)
         return 1
     source = args[0]
-    text = sys.stdin.read() if source == "-" else open(source, encoding="utf-8").read()
+    try:
+        text = sys.stdin.read() if source == "-" else open(source, encoding="utf-8").read()
+    except OSError as error:
+        print(f"ファイルを読めない: {source}（{error.strerror}）")
+        return 1
     findings, stats = lint(text, chat)
 
     for finding in findings:
@@ -338,7 +348,7 @@ def main() -> int:
         if stats["規則に合わない読点の割合"] > 0.2:
             notes.append("規則に合わない読点が 2 割を超えている。助詞の直後に読点を打つ癖が出ている")
         if stats["1 文あたりの読点"] > 1.0:
-            notes.append("1 文あたりの読点が 1 を超えている。読みやすい技術書は 0.4 から 1.0 である")
+            notes.append("1 文あたりの読点が 1 を超えている。比べた技術書 2 冊は 0.39 と 0.96 だった")
         if stats["接続の語で始まる文の割合"] == 0:
             notes.append("接続の語で始まる文が 1 つもない。対比や理由でつながる文を切り離していないかを確かめる")
     for note in notes:
