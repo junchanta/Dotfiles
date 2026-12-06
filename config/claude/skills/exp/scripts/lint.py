@@ -8,6 +8,7 @@
 
 --chat を付けると、節の見出しが # で書かれているか、見出しに番号があるか、
 1 つの節が長すぎないかも点検する。## より下の見出しは、チャットの画面で本文と見分けにくい。
+あわせて、見出しを付ける長さの説明かどうかを段落の数で点検する。
 
 点検するのは、読点の位置、切り離した短い文、指示語、「〜のは…である」の文、
 見出し、表のセルである。形態素解析は使わず、文字の並びで判定する。
@@ -138,19 +139,31 @@ def comma_findings(sentence: str, line: int) -> tuple[list[Finding], int, int]:
 
 
 DIVIDER = re.compile(r"^(-{3,}|\*{3,}|_{3,})$")
+LIST_ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+
+# 見出しを付けずに書く説明の、段落の数の上限
+PARAGRAPH_LIMIT = 6
 
 
 def layout_findings(lines: list[str]) -> list[Finding]:
-    """チャットの返答の、節の区切りを調べる。節の見出しは「# 」で始まる行である"""
+    """チャットの返答の、節の区切りと段落の数を調べる。節の見出しは「# 」で始まる行である。
+
+    段落は、空行、見出し、コードブロックの直後から始まる本文の行で数える。
+    箇条書き、表、コードブロックは段落に数えない。
+    """
     findings: list[Finding] = []
+    section_findings: list[Finding] = []
     in_code = False
     headings: list[tuple[int, str]] = []
+    paragraphs: list[int] = []
     section_start = 0
     section_lines = 0
+    # 直前の行の種類。段落の始まりを見分けるために持つ
+    previous = "blank"
 
     def close_section(end_line: int) -> None:
         if section_lines > 12:
-            findings.append(
+            section_findings.append(
                 Finding(
                     section_start or 1,
                     "節の長さ",
@@ -164,23 +177,61 @@ def layout_findings(lines: list[str]) -> list[Finding]:
         if stripped.startswith(("```", "~~~")):
             in_code = not in_code
             section_lines += 1
+            previous = "code"
             continue
-        if in_code or not stripped:
+        if in_code:
+            continue
+        if not stripped:
+            previous = "blank"
             continue
         if stripped.startswith("# "):
             close_section(number - 1)
             headings.append((number, stripped[2:].strip()))
             section_start = number
             section_lines = 0
+            previous = "heading"
         elif re.match(r"^#{2,6}\s", stripped):
             findings.append(
                 Finding(number, "見出し", "節の見出しは # で書く。## より下の見出しは、チャットの画面で本文と見分けにくい", stripped)
             )
+            previous = "heading"
         elif DIVIDER.match(stripped):
             findings.append(Finding(number, "区切り", "区切り線は見づらいので使わない。節は # の見出しで分ける", stripped))
+            previous = "blank"
         else:
             section_lines += 1
+            if stripped.startswith("|"):
+                previous = "table"
+            elif LIST_ITEM.match(stripped):
+                previous = "list"
+            elif previous in ("blank", "heading", "code"):
+                paragraphs.append(number)
+                previous = "prose"
     close_section(len(lines))
+
+    if headings:
+        # 見出しのない説明は段落の数で長さを見るので、節の行数は見出しがあるときだけ挙げる
+        findings.extend(section_findings)
+        if len(paragraphs) <= PARAGRAPH_LIMIT:
+            findings.append(
+                Finding(
+                    headings[0][0],
+                    "見出し・確認",
+                    f"段落が {len(paragraphs)} 個の説明に見出しがある。1 つの問いに答える説明なら、見出しを外して段落で書く。"
+                    "互いに独立した話題を並べた返答なら、そのままでよい",
+                    headings[0][1],
+                )
+            )
+    elif len(paragraphs) > PARAGRAPH_LIMIT:
+        findings.append(
+            Finding(
+                paragraphs[PARAGRAPH_LIMIT],
+                "全体の長さ",
+                f"見出しのない説明に段落が {len(paragraphs)} 個ある。{PARAGRAPH_LIMIT} 個を超えたら、"
+                "結論を導く考えから導けない段落を外すか、節に分けて「# 1. 〜」の見出しを付ける",
+                lines[paragraphs[PARAGRAPH_LIMIT] - 1].strip()[:40],
+            )
+        )
 
     if len(headings) >= 2:
         for number, title in headings:
